@@ -1,11 +1,11 @@
 import streamlit as st
 from PIL import Image
-from detector import detect_potholes
+from detector import detect_potholes, process_road_image
 from ultralytics import YOLO
 import tempfile
+import subprocess
 import cv2
 import os
-from detector import process_road_image
 import traceback
 
 st.set_page_config(
@@ -21,8 +21,39 @@ st.write(
     "Upload a road image or video and let AI identify potholes."
 )
 
-# Load video model
-VIDEO_MODEL_PATH = r"P:\Ai\KurdRoad-Ai\runs\pothole_v4\weights\best.pt"
+# Model path (relative to this file, so it works on any computer or server)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+VIDEO_MODEL_PATH = os.path.join(
+    BASE_DIR, "runs", "pothole_v4", "weights", "best.pt"
+)
+
+
+@st.cache_resource
+def load_video_model():
+    return YOLO(VIDEO_MODEL_PATH)
+
+
+def make_browser_friendly(src_path, dst_path):
+    """Re-encode the video to H.264 so browsers can play it.
+    If anything fails, the original file is used instead."""
+    try:
+        import imageio_ffmpeg
+
+        ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+        subprocess.run(
+            [
+                ffmpeg_exe, "-y", "-i", src_path,
+                "-vcodec", "libx264",
+                "-pix_fmt", "yuv420p",
+                "-preset", "veryfast",
+                dst_path,
+            ],
+            check=True,
+            capture_output=True,
+        )
+        return dst_path
+    except Exception:
+        return src_path
 
 
 # =========================================================
@@ -38,11 +69,11 @@ uploaded_image = st.file_uploader(
 )
 
 
-if uploaded_file is not None:
+if uploaded_image is not None:
 
     try:
         # Read uploaded image
-        image_bytes = uploaded_file.getvalue()
+        image_bytes = uploaded_image.getvalue()
 
         # Apply DIP
         enhanced, blurred, edges = process_road_image(
@@ -152,6 +183,11 @@ st.divider()
 
 st.header("🎥 Video Detection")
 
+st.caption(
+    "Tip: use a short video (under 30 seconds). "
+    "The free server is slow with long videos."
+)
+
 uploaded_video = st.file_uploader(
     "Upload a road video",
     type=["mp4", "webm", "avi", "mov", "mkv"],
@@ -200,20 +236,20 @@ if uploaded_video is not None:
                 suffix=".mp4"
             )
 
-            output_path = output_file.name
+            raw_output_path = output_file.name
             output_file.close()
 
             fourcc = cv2.VideoWriter_fourcc(*"mp4v")
 
             out = cv2.VideoWriter(
-                output_path,
+                raw_output_path,
                 fourcc,
                 fps,
                 (width, height)
             )
 
-            # Load model
-            model = YOLO(VIDEO_MODEL_PATH)
+            # Load model (cached, loads only once)
+            model = load_video_model()
 
             total_potholes = 0
             max_confidence = 0
@@ -229,7 +265,7 @@ if uploaded_video is not None:
                 results = model.predict(
                     source=frame,
                     conf=0.15,
-                    device=0,
+                    device="cpu",
                     verbose=False
                 )
 
@@ -259,17 +295,24 @@ if uploaded_video is not None:
             cap.release()
             out.release()
 
+            # Make the video playable in the browser
+            output_path = make_browser_friendly(
+                raw_output_path,
+                raw_output_path.replace(".mp4", "_web.mp4")
+            )
+
             # Clean input file
             try:
                 os.remove(input_path)
-            except:
+            except Exception:
                 pass
 
         st.success("✅ Video detection completed!")
 
         st.subheader("🤖 Detection Result")
 
-        st.video(output_path)
+        with open(output_path, "rb") as video_file:
+            st.video(video_file.read())
 
         st.divider()
 
