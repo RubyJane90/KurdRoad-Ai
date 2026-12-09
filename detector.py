@@ -1,3 +1,5 @@
+import os
+
 from ultralytics import YOLO
 
 import cv2
@@ -49,7 +51,12 @@ def process_road_image(image):
 
     return enhanced, blurred, edges
 
-MODEL_PATH = r"P:\Ai\KurdRoad-Ai\runs\pothole_v1\weights\best.pt"
+
+# Model path (relative to this file, so it works on any computer or server)
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+MODEL_PATH = os.path.join(
+    BASE_DIR, "runs", "pothole_v1", "weights", "best.pt"
+)
 
 model = YOLO(MODEL_PATH)
 
@@ -58,7 +65,8 @@ def detect_potholes(image_path):
     results = model.predict(
         source=image_path,
         conf=0.25,
-        device=0
+        device="cpu",
+        verbose=False
     )
 
     result = results[0]
@@ -85,4 +93,3 @@ def detect_potholes(image_path):
         severity = "High"
 
     return result, pothole_count, average_confidence, severity
-
